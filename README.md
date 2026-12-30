@@ -18,7 +18,7 @@ Todavía **no** factura sola: eso lo hará el bot, que aún no existe. Tampoco b
 | `app.js`, `estilos.css`, `index.html` | La app |
 | `config.js` | Dirección y clave pública de Supabase |
 | `supabase/*.sql` | Tablas, permisos y código familiar (ya aplicados) |
-| `vendor/` | Librerías: supabase-js 2.121.0 (MIT), tesseract.js 6.0.1 (Apache 2.0), Archivo (OFL) |
+| `vendor/` | Librerías: supabase-js 2.121.0 (MIT), tesseract.js 6.0.1 (Apache 2.0), zxing-wasm 3.1.9 (MIT), Archivo (OFL) |
 
 ## Cuidado
 - Este repositorio es público. Nunca subas tickets, facturas, RFC ni la clave `secret` o `service_role`.

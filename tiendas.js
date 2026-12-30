@@ -18,8 +18,8 @@ export const TIENDAS = [
       { k: 'sucursal', et: 'Sucursal', re: /Suc[.,:]?\s*,?\s*((?:[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}[ ]?){1,4})/, ok: /.{3,}/ }],
     vence: finDeMes, oficial: 'El ticket dice que solo se factura hasta el último día del mes.' },
   { id: 'liverpool', nombre: 'Liverpool', re: /liverpool/i, portal: 'https://facturacionclientes.liverpool.com.mx/',
-    campos: [{ k: 'codigo', et: 'Código de facturación', ayuda: 'Son 20 caracteres. Cuidado con O y 0, I y 1', zona: /FACTURAC/i, buscar: codigoLiverpool, ok: /^[A-Z0-9]{20}$/, revisar: true }],
-    vence: f => mismoAnio(f, 30) },
+    campos: [{ k: 'codigo', et: 'Código de facturación', ayuda: 'Son 20 caracteres. El 0 es angosto y termina casi en punta; la O tiene lados rectos', barra: x => /^[A-Z0-9]{20}$/.test(x) && /[A-Z]/.test(x) ? x : '', zona: { titulo: /FACTURAC/i, desde: .3, alto: 5.5, ancho: 26, letras: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ' }, buscar: codigoLiverpool, ok: /^[A-Z0-9]{20}$/, revisar: true }],
+    fechaBarra: x => /^0\d{23}$/.test(x) ? `20${x.slice(1, 3)}-${x.slice(3, 5)}-${x.slice(5, 7)}` : '', vence: f => mismoAnio(f, 30) },
   { id: 'home-depot', nombre: 'Home Depot', re: /home\s*depot/i, portal: 'https://facturacion.homedepot.com.mx/',
     campos: [{ k: 'ticket', et: 'Número de ticket', ayuda: 'Son 23 dígitos, debajo del código de barras', re: /((?:\d[ ]?){20,26})/, ok: /^\d{23}$/ }],
     vence: f => mismoAnio(f, 30) },
@@ -32,6 +32,20 @@ export const TIENDAS = [
     campos: [{ k: 'estacion', et: 'Estación', re: /Estaci[oó]n\W{0,4}([^\n]{2,30})/i, ok: /.{2,}/ },
       { k: 'folio', et: 'Folio', re: /(?:Folio|Ticket)\D{0,6}(\d{3,15})/i, ok: /^\d{3,15}$/ }],
     vence: finDeMes },
+  { id: 'walmart', nombre: 'Walmart', re: /wal\W?mart|miopinionwmx/i, portal: 'https://facturacion-clientes.walmart.com/ticket',
+    campos: [{ k: 'tc', et: 'Número de ticket (TC)', ayuda: 'El número largo, arriba del código de barras', zona: { titulo: /T.?DA.{0,3}\d{4}/i, desde: -1.6, alto: 3.4, ancho: 0, letras: '0123456789#TRCDAOPES ' }, buscar: tcWalmart, ok: /^\d{20,24}$/, revisar: true },
+      { k: 'tr', et: 'Transacción (TR)', ayuda: 'Son 5 números', re: /TR.?(\d{5})\s*\W?\s*$/im, ok: /^\d{5}$/ }],
+    fechaTexto: x => { const m = x.match(/TS.{0,2}?(\d{2})(\d{2})(\d{2})\d{6}\b/); return m ? fechaValida(+m[3], +m[2], +m[1]) : ''; }, vence: f => masDias(f, 7) },
+  { id: 'farmacia-guadalajara', nombre: 'Farmacias Guadalajara', re: /farmacia\w*\s*guadala|superfarmacia/i, portal: 'https://www.movil.farmaciasguadalajara.com/facturacion/',
+    campos: [{ k: 'folio', et: 'Folio factura', ayuda: 'Tres grupos separados por guiones', zona: { titulo: /FOLIO.{0,3}FACT|FACTURA:/i, desde: -1.5, alto: 3.4, ancho: 0, letras: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:. ' }, buscar: folioFarmacia, ok: /^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{4,6}$/, revisar: true },
+      { k: 'caja', et: 'Caja', re: /CAJA\W{0,3}(\d{1,2})\b/i, ok: /^\d{1,2}$/ },
+      { k: 'ticket', et: 'No. Ticket', re: /T.?.?KE.{0,5}?\s(\d{6})\b/i, ok: /^\d{5,7}$/ }],
+    vence: finDeMes },
+  { id: 'sephora', nombre: 'Sephora', re: /sephora/i, portal: 'https://webportal02.edicomgroup.com/customers/sephoraMX',
+    campos: [{ k: 'codigo', et: 'Número del código de barras', ayuda: 'Son 36 números', barra: x => /^66\d{34}$/.test(x) ? x : '', re: /\b(66(?:\d ?){34})/, ok: /^66\d{34}$/ },
+      { k: 'transaccion', et: 'Transacción', barra: x => /^66\d{34}$/.test(x) ? String(Number(x.slice(15, 22))) : '', re: /Transac[\s\S]{0,60}?(\d{5})\b/i, ok: /^\d{3,7}$/ }],
+    fechaBarra: x => /^66\d{34}$/.test(x) ? `${x.slice(22, 26)}-${x.slice(26, 28)}-${x.slice(28, 30)}` : '',
+    vence: f => { const d = aFecha(f); return iso(new Date(d.getFullYear(), d.getMonth() + 1, 2, 12)); }, oficial: 'El ticket dice que se factura hasta el día 2 del mes siguiente.' },
   { id: 'otra', nombre: 'Otra tienda', re: /$^/, portal: '',
     campos: [{ k: 'folio', et: 'Folio o código para facturar', re: /(?:Folio|Ticket|Transacci[oó]n)\D{0,6}([A-Z0-9-]{3,25})/i, ok: /.{2,}/ },
       { k: 'pagina', et: 'Página para facturar', opcional: true, re: /((?:https?:\/\/|www\.|factura[a-z]*\.)[^\s|]{4,80})/i, ok: /\w\.\w/ }],
@@ -46,6 +60,14 @@ function codigoLiverpool(texto) {
     if (g.length >= 3 && g.length <= 5 && u.length >= 19 && u.length <= 21 && g.every(x => x.length >= 4 && x.length <= 6)) r.push(u);
   }
   return r;
+}
+function tcWalmart(texto) {
+  return texto.split('\n').flatMap(l => { const m = l.replace(/^.*?C[#H4]?/, '').replace(/ /g, '').match(/\d{20,24}/); return m ? [m[0].slice(-22)] : []; }); // lo que sobra al inicio es el signo # mal leído
+}
+// Tres grupos. En los primeros cuatro lugares van números, así que O, S e I son 0, 5 y 1.
+function folioFarmacia(texto) {
+  const n = x => x.replace(/O/g, '0').replace(/S/g, '5').replace(/I/g, '1').replace(/B/g, '8').replace(/Z/g, '2');
+  return [...texto.matchAll(/([0-9A-Z]{6}) ?- ?([0-9A-Z]{6}) ?- ?([0-9A-Z]{4,6})\b/g)].map(m => `${n(m[1].slice(0, 4))}${m[1].slice(4)}-${n(m[2].slice(0, 4))}${m[2].slice(4)}-${n(m[3])}`);
 }
 export const tienda = id => TIENDAS.find(t => t.id === id) || TIENDAS.at(-1);
 
@@ -68,14 +90,14 @@ export function buscarFecha(t) {
 export function buscarTotal(t) {
   const montos = [];
   for (const l of t.split('\n')) {
-    if (!/\btotal\b/i.test(l) || /sub\s*total|art[ií]culo|ahorr|descuento/i.test(l)) continue;
-    for (const m of l.matchAll(/(\d{1,3}(?:[,. ]\d{3})+|\d+)[.,]\s?(\d{2})(?!\d)/g)) montos.push(Number(m[1].replace(/\D/g, '') + '.' + m[2]));
+    if (!/(?:^|[^a-z])[a-z1]?otal/i.test(l) || /sub\s*total|art[ií]culo|ahorr|descuento|bruto|sin iva/i.test(l)) continue;
+    for (const m of l.matchAll(/(\d{1,3}(?:[,. ]\d{3})+|\d+)[.,-]\s?(\d{2})(?!\d)/g)) montos.push(Number(m[1].replace(/\D/g, '') + '.' + m[2]));
   }
   return montos.length ? Math.max(...montos) : 0;
 }
 const limpiar = (c, v) => {
   v = v.trim().replace(/[\s.,;:|]+$/, '');
-  return c.k === 'codigo' || c.k === 'itu' || (c.k === 'ticket') ? v.replace(/\s+/g, '') : v;
+  return ['codigo', 'itu', 'ticket', 'tc', 'folio'].includes(c.k) ? v.replace(/\s+/g, '') : v;
 };
 // Todos los valores que se encontraron para un dato, en orden.
 const valores = (c, textos, cerca = []) => {
@@ -83,6 +105,7 @@ const valores = (c, textos, cerca = []) => {
   return textos.map(x => x.match(c.re)).filter(Boolean).map(m => limpiar(c, m[1])).filter(Boolean);
 };
 // Compara letra por letra los valores del mismo largo y se queda con la más repetida.
+function mismoLargo(l) { const n = frecuente(l.map(x => x.length)); return l.filter(x => x.length === n); }
 function votar(l) {
   return [...l[0]].map((_, i) => {
     const n = {}; l.forEach(x => n[x[i]] = (n[x[i]] || 0) + 1);
@@ -90,26 +113,30 @@ function votar(l) {
   }).join('');
 }
 // Junta las lecturas. dudas: datos en los que no coincidieron.
-export function juntar(id, { textos, cerca }) {
-  const campos = {}, dudas = [], letras = {};
+export function juntar(id, { textos, cerca, barras = [] }) {
+  const campos = {}, dudas = [], letras = {}, seguros = [];
   for (const c of tienda(id).campos) {
-    const v = valores(c, textos, cerca[c.k]), bien = v.filter(x => c.ok.test(x));
+    const s = c.barra && barras.map(c.barra).find(Boolean);
+    if (s) { campos[c.k] = s; seguros.push(c.k); continue; }
+    const v = valores(c, c.buscar ? textos : [...textos, ...Object.values(cerca).flat()], cerca[c.k]), bien = mismoLargo(v.filter(x => c.ok.test(x)));
     campos[c.k] = c.buscar ? (bien.length ? votar(bien) : '') : bien[0] || v[0] || '';
     if (new Set(v).size > 1) dudas.push(c.k);
-    if (c.buscar && bien.length) letras[c.k] = [...campos[c.k]].map((x, i) => [i + 1, [...new Set([x, ...bien.map(b => b[i])])]]).filter(([, o]) => o.length > 1);
+    if (c.buscar && bien.length) letras[c.k] = [...campos[c.k]].map((x, i) => [i + 1, [...new Set([x, ...bien.map(b => b[i]), ...(/[O0]/.test(x) ? ['O', '0'] : [])])]]).filter(([, o]) => o.length > 1);
   }
-  return { campos, dudas, letras };
+  return { campos, dudas, letras, seguros };
 }
-const cual = textos => (textos.map(x => TIENDAS.find(t => t.re.test(x))).find(Boolean) || tienda('otra')).id;
-export const zonas = textos => Object.fromEntries(tienda(cual(textos)).campos.filter(c => c.zona).map(c => [c.k, c.zona]));
+const porBarra = barras => TIENDAS.find(t => t.campos.some(c => c.barra && barras.some(c.barra)));
+const cual = (textos, barras = []) => (porBarra(barras) || textos.map(x => TIENDAS.find(t => t.re.test(x))).find(Boolean) || tienda('otra')).id;
+export const basta = barras => !!porBarra(barras);
+export const zonas = (textos, barras) => Object.fromEntries(tienda(cual(textos, barras)).campos.filter(c => c.zona && !(c.barra && barras.some(c.barra))).map(c => [c.k, c.zona]));
 const frecuente = l => l.length ? [...l].sort((a, b) => l.filter(x => x === b).length - l.filter(x => x === a).length)[0] : '';
 export function leerTextos(lectura) {
-  const { textos } = lectura, id = cual(textos);
-  const totales = textos.map(buscarTotal).filter(Boolean), fechas = textos.map(buscarFecha).filter(Boolean);
+  const { textos, barras = [] } = lectura, id = cual(textos, barras), fb = tienda(id).fechaBarra && barras.map(tienda(id).fechaBarra).find(Boolean);
+  const totales = textos.map(buscarTotal).filter(Boolean), ft = tienda(id).fechaTexto, fechas = [...(ft ? textos.map(ft) : []), ...textos.map(buscarFecha)].filter(Boolean);
   const r = juntar(id, lectura);
   if (new Set(totales).size > 1) r.dudas.push('total');
-  if (new Set(fechas).size > 1) r.dudas.push('fecha');
-  return { tienda: id, fecha: frecuente(fechas), total: frecuente(totales) || 0, ...r };
+  if (!fb && new Set(fechas).size > 1) r.dudas.push('fecha');
+  return { tienda: id, fecha: fb || frecuente(fechas), voucher: textos.some(x => /EVO Payments|Operado por EVO/i.test(x)) && !barras.length, total: frecuente(totales) || 0, ...r };
 }
 export const conDuda = (c, v) => !!v && !c.ok.test(v);
 

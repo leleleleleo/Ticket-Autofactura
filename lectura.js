@@ -77,10 +77,39 @@ function recortar(c, ancho, fijo) {
 
 export async function prepararFoto(archivo) {
   const img = await abrir(archivo);
-  const grande = escalar(img, 2400);
-  // Tres versiones de la foto: si las lecturas no coinciden, el dato se marca para revisar.
-  const paraLeer = [recortar(grande, 1000, true), recortar(grande, 1500, true), recortar(grande, 1200)];
-  return { blob: await aJpeg(escalar(img, 1800)), vista: await aJpeg(paraLeer[0]), paraLeer };
+  return { blob: await aJpeg(escalar(img, 1800)), img };
+}
+function girar(c, grados) {
+  if (!grados) return c;
+  const l = grados % 180 !== 0, o = lienzo(l ? c.height : c.width, l ? c.width : c.height), g = o.getContext('2d', { willReadFrequently: true });
+  g.translate(o.width / 2, o.height / 2); g.rotate(grados * Math.PI / 180); g.drawImage(c, -c.width / 2, -c.height / 2);
+  return o;
+}
+
+// ---------- códigos de barras y QR ----------
+let barras;
+const cargarBarras = () => barras ??= new Promise((si, no) => {
+  const s = document.createElement('script'); s.src = 'vendor/barras/lector.js';
+  s.onload = () => { ZXingWASM.prepareZXingModule({ overrides: { locateFile: f => new URL('vendor/barras/' + f, document.baseURI).href } }); si(ZXingWASM); };
+  s.onerror = () => { barras = null; no(new Error('No cargó el lector de códigos')); };
+  document.head.append(s);
+});
+async function leerBarras(img, basta) {
+  const Z = await cargarBarras(), hallados = new Set(), todo = escalar(img, 4032);
+  const ver = async c => {
+    const r = await Z.readBarcodes(c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height), { tryHarder: true, tryRotate: true, formats: ['Code93', 'Code128', 'ITF', 'QRCode'] });
+    r.forEach(x => x.isValid !== false && x.text && hallados.add(x.text));
+    return basta([...hallados]);
+  };
+  if (await ver(todo)) return [...hallados];
+  // Por partes y ampliado: los códigos chicos necesitan más tamaño
+  const W = todo.width, H = todo.height, lado = Math.round(Math.max(W, H) / 2.6), paso = Math.round(lado * .62), fin = Date.now() + 6000;
+  for (const k of [2, 3]) for (let y = 0; y < H - lado * .3; y += paso) for (let x = 0; x < W - lado * .3; x += paso) {
+    const w = Math.min(lado, W - x), h = Math.min(lado, H - y), o = lienzo(w * k, h * k), g = o.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high'; g.drawImage(todo, x, y, w, h, 0, 0, o.width, o.height);
+    if (await ver(o) || Date.now() > fin) return [...hallados];
+  }
+  return [...hallados];
 }
 
 let trabajador, avance = () => {};
@@ -94,35 +123,50 @@ function cargarLector() {
     return w;
   })().catch(e => { trabajador = null; throw e; });
 }
-// Acerca los renglones que siguen a un título del ticket y los lee aparte.
-async function acercar(w, c, renglones, titulo, parametros) {
-  const i = renglones.findIndex(l => titulo.test(l.text)); if (i < 0) return [];
-  const { x0, x1, y0, y1 } = renglones[i].bbox, alto = Math.max(12, y1 - y0), cx = (x0 + x1) / 2, r = [];
-  const z = { x: Math.max(0, cx - alto * 13), y: y1 + alto * .3, h: Math.min(alto * 5.5, c.height - y1 - alto * .3) }; z.w = Math.min(c.width - z.x, alto * 26);
-  if (z.h < alto || z.w < alto * 5) return [];
-  const ver = lienzo(700, Math.round(700 * z.h / z.w)); ver.getContext('2d').drawImage(c, z.x, z.y, z.w, z.h, 0, 0, ver.width, ver.height); r.vista = ver.toDataURL('image/jpeg', .85);
-  await w.setParameters(parametros);
+// Acerca una zona del ticket, a partir del renglón que cumple z.titulo, y la lee aparte.
+// desde y alto se miden en renglones; ancho 0 usa todo el ancho.
+async function acercar(w, c, renglones, z) {
+  const i = renglones.findIndex(l => z.titulo.test(l.text)); if (i < 0) return [];
+  const { x0, x1, y0, y1 } = renglones[i].bbox, alto = Math.max(12, Math.min(y1 - y0, c.width / 18)), r = [], ancho = z.ancho ? alto * z.ancho : c.width;
+  const y = Math.max(0, y1 + alto * z.desde), x = z.ancho ? Math.max(0, (x0 + x1) / 2 - ancho / 2) : 0, W = Math.min(c.width - x, ancho), H = Math.min(alto * z.alto, c.height - y);
+  if (H < alto || W < alto * 5) return [];
+  const ver = lienzo(700, Math.round(700 * H / W)); ver.getContext('2d').drawImage(c, x, y, W, H, 0, 0, ver.width, ver.height); r.vista = ver.toDataURL('image/jpeg', .85);
+  await w.setParameters({ tessedit_char_whitelist: z.letras });
   for (const px of [34, 46, 60]) {
-    const k = px / alto, o = lienzo(Math.round(z.w * k), Math.round(z.h * k)), g = o.getContext('2d');
+    const k = px / alto, o = lienzo(Math.round(W * k), Math.round(H * k)), g = o.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height); g.imageSmoothingQuality = 'high';
-    g.drawImage(c, z.x, z.y, z.w, z.h, 0, 0, o.width, o.height);
+    g.drawImage(c, x, y, W, H, 0, 0, o.width, o.height);
     r.push((await w.recognize(o)).data.text);
   }
   await w.setParameters({ tessedit_char_whitelist: '' });
   return r;
 }
-// zonas(textos): qué datos conviene leer de cerca, por ejemplo { codigo: /FACTURACI/ }
-export async function leerFoto(lista, alAvanzar, zonas = () => ({})) {
-  const w = await cargarLector(), textos = [], hojas = [], cerca = {}, vistas = {};
-  for (const c of lista) {
-    avance = p => alAvanzar(.85 * (textos.length + p) / lista.length);
+const COMUNES = /total|fecha|venta|ticket|m[eé]xico|monterrey|gracias|compra|tarjeta|c\.p\.|importe|caja|factura/gi;
+// zonas(textos, barras): qué datos conviene leer de cerca. basta(barras): si ya no hacen falta más códigos.
+export async function leerFoto(img, alAvanzar, zonas = () => ({}), basta = () => false) {
+  let hallados = [];
+  try { hallados = await leerBarras(img, basta); } catch (e) { console.error(e); }
+  alAvanzar(.1);
+  const w = await cargarLector(), base = escalar(img, 2400), textos = [], hojas = [], cerca = {}, vistas = {};
+  const leer = async (c, de, a) => {
+    avance = p => alAvanzar(de + (a - de) * p);
     const { data } = await w.recognize(c, {}, { text: true, blocks: true });
-    textos.push(data.text); hojas.push((data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)));
+    return { texto: data.text, hoja: (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)), nota: (data.text.match(COMUNES) || []).length };
+  };
+  // Si la foto está de lado o de cabeza, se prueba girada
+  let mejor = null;
+  for (const g of [0, 180, 90, 270]) {
+    const recta = girar(base, g), c = recortar(recta, 1000, true), r = await leer(c, .1, .35);
+    if (!mejor || r.nota > mejor.nota) mejor = { ...r, recta, c };
+    if (r.nota >= 4) break;
   }
+  const lista = [mejor.c, recortar(mejor.recta, 1500, true), recortar(mejor.recta, 1200)];
+  textos.push(mejor.texto); hojas.push(mejor.hoja);
+  for (let i = 1; i < 3; i++) { const r = await leer(lista[i], .1 + .25 * i, .35 + .25 * i); textos.push(r.texto); hojas.push(r.hoja); }
   avance = () => {};
-  for (const [k, titulo] of Object.entries(zonas(textos))) {
+  for (const [k, z] of Object.entries(zonas(textos, hallados))) {
     cerca[k] = [];
-    for (let i = 1; i < lista.length; i++) { const r = await acercar(w, lista[i], hojas[i], titulo, { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ' }); cerca[k].push(...r); vistas[k] = r.vista || vistas[k]; }
+    for (let i = 1; i < lista.length; i++) { const r = await acercar(w, lista[i], hojas[i], z); cerca[k].push(...r); vistas[k] = r.vista || vistas[k]; }
   }
-  return { textos, cerca, vistas };
+  return { textos, cerca, vistas, barras: hallados, vista: await aJpeg(lista[0]) };
 }

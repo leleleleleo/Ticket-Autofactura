@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { TIENDAS, tienda, leerTextos, juntar, zonas, conDuda, aFecha, hoy, REGIMENES, USOS } from './tiendas.js';
+import { TIENDAS, tienda, leerTextos, juntar, zonas, basta, conDuda, aFecha, hoy, REGIMENES, USOS } from './tiendas.js';
 import { prepararFoto, leerFoto } from './lectura.js';
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -66,7 +66,7 @@ const vistas = {
     <label class="btn">Tomar foto<input type="file" accept="image/*" capture="environment" data-foto></label>
     <label class="btn b">Elegir de mis fotos<input type="file" accept="image/*" data-foto></label>
     <button class="btn b" data-manual>Escribir los datos a mano</button>
-    <p class="note">Si el ticket es largo, dóblalo para que salgan juntos el total, la fecha y el código para facturar.</p></div>`,
+    <p class="note">Procura que salgan el total, la fecha y el código de barras. Si el ticket es largo, dóblalo.</p></div>`,
 
   leyendo: () => cab('Leyendo el ticket…', 'La primera vez tarda más porque descarga el lector.') + `<div class="body"><img class="foto" src="${borrador.url}" alt="Foto del ticket"><progress id="av" max="1"></progress><button class="btn b" data-saltar>Escribir los datos a mano</button></div>`,
 
@@ -77,7 +77,7 @@ const vistas = {
       ${b.tienda === 'otra' ? `<label>Nombre de la tienda<input id="nombre" data-b="nombre" value="${E(b.nombre)}" maxlength="80" required autocomplete="off"></label>` : ''}
       <label class="${b.dudas.includes('fecha') ? 'duda' : ''}">Fecha de compra<input id="fecha" type="date" data-b="fecha" value="${E(b.fecha)}" max="${hoy()}" required>${b.dudas.includes('fecha') ? DOS : ''}</label>
       <label class="${b.dudas.includes('total') ? 'duda' : ''}">Total<input id="total" data-b="total" inputmode="decimal" value="${E(b.total)}" required autocomplete="off">${b.dudas.includes('total') ? DOS : ''}</label>
-      ${t.campos.map(c => { const v = b.campos[c.k] || '', d = b.leido && (conDuda(c, v) || b.dudas.includes(c.k) || (c.revisar && v) || (c.buscar && !v)); return `<label class="${d ? 'duda' : ''}">${c.et}${c.opcional ? ' (opcional)' : ''}${b.lectura?.vistas[c.k] && c.buscar ? `<img class="zoom" src="${b.lectura.vistas[c.k]}" alt="Código ampliado">` : ''}<input id="c-${c.k}" data-campo="${c.k}" value="${E(v)}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false">${d ? `<small>${!v ? 'No lo pude leer. Escríbelo como viene en el ticket. ' : conDuda(c, v) ? 'No tiene la forma esperada. ' : 'Revísalo con cuidado. '}${E(c.ayuda || '')}${b.letras[c.k]?.length ? `. Sobre todo: ${b.letras[c.k].slice(0, 6).map(([i, o]) => `letra ${i} (${E(o.join(' o '))})`).join(', ')}` : ''}</small>` : c.ayuda ? `<small>${E(c.ayuda)}</small>` : ''}</label>`; }).join('')}
+      ${t.campos.map(c => { const v = b.campos[c.k] || '', ok = b.seguros.includes(c.k), d = b.leido && !ok && (conDuda(c, v) || b.dudas.includes(c.k) || (c.revisar && v) || (c.buscar && !v)); return `<label class="${d ? 'duda' : ''}">${c.et}${c.opcional ? ' (opcional)' : ''}${b.lectura?.vistas[c.k] && c.buscar ? `<img class="zoom" src="${b.lectura.vistas[c.k]}" alt="Código ampliado">` : ''}<input id="c-${c.k}" data-campo="${c.k}" value="${E(v)}" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false">${d ? `<small>${!v ? 'No lo pude leer. Escríbelo como viene en el ticket. ' : conDuda(c, v) ? 'No tiene la forma esperada. ' : 'Revísalo con cuidado. '}${E(c.ayuda || '')}${b.letras[c.k]?.length ? `. Sobre todo: ${b.letras[c.k].slice(0, 6).map(([i, o]) => `letra ${i} (${E(o.join(' o '))})`).join(', ')}` : ''}</small>` : ok ? '<small>Leído del código de barras.</small>' : c.ayuda ? `<small>${E(c.ayuda)}</small>` : ''}</label>`; }).join('')}
       <label>Último día para facturar<input id="vence" type="date" data-b="vence" value="${E(b.vence)}"><small>${E(t.oficial || 'Es un estimado. Si tu ticket dice otra fecha, cámbiala.')}</small></label>
       <button class="btn">Guardar ticket</button></form></div>`;
   },
@@ -155,7 +155,7 @@ async function cambiar(t, c) {
   Object.assign(t, data);
 }
 function nuevoBorrador(x = {}) {
-  const b = { tienda: 'otra', nombre: '', fecha: '', total: '', campos: {}, dudas: [], letras: {}, vence: '', url: '', blob: null, leido: false, ...x };
+  const b = { tienda: 'otra', nombre: '', fecha: '', total: '', campos: {}, dudas: [], letras: {}, seguros: [], vence: '', url: '', blob: null, leido: false, ...x };
   b.total = b.total ? Number(b.total).toFixed(2) : '';
   if (b.fecha && !b.vence) b.vence = tienda(b.tienda).vence(b.fecha);
   return b;
@@ -164,13 +164,14 @@ async function fotoElegida(f) {
   if (!f) return;
   let foto;
   try { foto = await prepararFoto(f); } catch (e) { return falla(e, 'No pude abrir esa foto. Prueba con otra.'); }
-  borrador = nuevoBorrador({ blob: foto.blob, url: URL.createObjectURL(foto.vista) });
+  borrador = nuevoBorrador({ blob: foto.blob, url: URL.createObjectURL(foto.blob) });
   ir('leyendo'); const v = vuelta;
   try {
-    const lectura = await leerFoto(foto.paraLeer, p => { const a = $('#av'); if (a) a.value = p; }, zonas);
+    const lectura = await leerFoto(foto.img, p => { const a = $('#av'); if (a) a.value = p; }, zonas, basta);
     if (v !== vuelta) return;
-    borrador = nuevoBorrador({ ...leerTextos(lectura), lectura, leido: true, blob: foto.blob, url: borrador.url });
+    borrador = nuevoBorrador({ ...leerTextos(lectura), lectura, leido: true, blob: foto.blob, url: URL.createObjectURL(lectura.vista) });
     ir('revisar');
+    if (borrador.voucher) return aviso('Parece un comprobante de pago. Para facturar usa el ticket de compra.');
     if (!borrador.total || !borrador.fecha) aviso('Faltó leer algún dato. Complétalo o toma otra foto más de cerca.');
   } catch (e) { if (v === vuelta) { ir('revisar'); falla(e, 'No se pudo leer. Escribe los datos a mano.'); } }
 }
