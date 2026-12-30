@@ -37,9 +37,13 @@ export const TIENDAS = [
       { k: 'tr', et: 'Transacción (TR)', ayuda: 'Son 5 números', re: /TR.?(\d{5})\s*\W?\s*$/im, ok: /^\d{5}$/ }],
     fechaTexto: x => { const m = x.match(/TS.{0,2}?(\d{2})(\d{2})(\d{2})\d{6}\b/); return m ? fechaValida(+m[3], +m[2], +m[1]) : ''; }, vence: f => masDias(f, 7) },
   { id: 'farmacia-guadalajara', nombre: 'Farmacias Guadalajara', re: /farmacia\w*\s*guadala|superfarmacia/i, portal: 'https://www.movil.farmaciasguadalajara.com/facturacion/',
-    campos: [{ k: 'folio', et: 'Folio factura', ayuda: 'Tres grupos separados por guiones', zona: { titulo: /FOLIO.{0,3}FACT|FACTURA:/i, desde: -1.5, alto: 3.4, ancho: 0, letras: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:. ' }, buscar: folioFarmacia, ok: /^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{4,6}$/, revisar: true },
-      { k: 'caja', et: 'Caja', re: /CAJA\W{0,3}(\d{1,2})\b/i, ok: /^\d{1,2}$/ },
-      { k: 'ticket', et: 'No. Ticket', re: /T.?.?KE.{0,5}?\s(\d{6})\b/i, ok: /^\d{5,7}$/ }],
+    campos: [{ k: 'folio', et: 'Folio factura', barra: x => qrFarmacia(x, 'folio'), ayuda: 'Tres grupos separados por guiones', zona: { titulo: /FOLIO.{0,3}FACT|FACTURA:/i, desde: -1.5, alto: 3.4, ancho: 0, letras: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:. ' }, buscar: folioFarmacia, ok: /^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{4,6}$/, revisar: true },
+      { k: 'caja', et: 'Caja', barra: x => qrFarmacia(x, 'caja'), re: /CAJA\W{0,3}(\d{1,2})\b/i, ok: /^\d{1,2}$/ },
+      { k: 'ticket', et: 'No. Ticket', barra: x => qrFarmacia(x, 'ticket'), re: /T.?.?KE.{0,5}?\s(\d{6})\b/i, ok: /^\d{5,7}$/ },
+      { k: 'sucursal', et: 'Número de sucursal', opcional: true, barra: x => qrFarmacia(x, 'tienda'), re: /$^/, ok: /^\d+$/ }],
+    fechaBarra: x => qrFarmacia(x, 'fecha'),
+    // Con estos datos el portal se abre con el formulario ya lleno, igual que con el QR del ticket
+    enlace: (c, fecha) => c.folio && c.caja && c.ticket ? 'https://www.movil.farmaciasguadalajara.com/facturacion/?' + new URLSearchParams({ folio: c.folio, caja: c.caja, ticket: c.ticket, fecha, ...(c.sucursal && { tienda: c.sucursal }) }) : '',
     vence: finDeMes },
   { id: 'sephora', nombre: 'Sephora', re: /sephora/i, portal: 'https://webportal02.edicomgroup.com/customers/sephoraMX',
     campos: [{ k: 'codigo', et: 'Número del código de barras', ayuda: 'Son 36 números', barra: x => /^66\d{34}$/.test(x) ? x : '', re: /\b(66(?:\d ?){34})/, ok: /^66\d{34}$/ },
@@ -60,6 +64,11 @@ function codigoLiverpool(texto) {
     if (g.length >= 3 && g.length <= 5 && u.length >= 19 && u.length <= 21 && g.every(x => x.length >= 4 && x.length <= 6)) r.push(u);
   }
   return r;
+}
+// El QR de la farmacia es un enlace con todos los datos. Solo se toman si es de su dominio y tienen la forma correcta.
+const FORMA = { folio: /^[0-9A-Z]{6}-[0-9A-Z]{6}-[0-9A-Z]{4,6}$/, caja: /^\d{1,2}$/, ticket: /^\d{4,8}$/, fecha: /^\d{4}-\d{2}-\d{2}$/, tienda: /^\d{1,6}$/ };
+function qrFarmacia(x, k) {
+  try { const u = new URL(x), v = u.searchParams.get(k) || ''; return u.hostname.endsWith('.farmaciasguadalajara.com') && FORMA[k].test(v) ? v : ''; } catch { return ''; }
 }
 function tcWalmart(texto) {
   return texto.split('\n').flatMap(l => { const m = l.replace(/^.*?C[#H4]?/, '').replace(/ /g, '').match(/\d{20,24}/); return m ? [m[0].slice(-22)] : []; }); // lo que sobra al inicio es el signo # mal leído
