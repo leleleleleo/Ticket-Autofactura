@@ -17,10 +17,11 @@ Todavía **no** factura sola: eso lo hará el bot, que aún no existe. Tampoco b
 | `lectura.js` | Prepara y lee la foto |
 | `app.js`, `estilos.css`, `index.html` | La app |
 | `config.js` | Dirección y clave pública de Supabase |
-| `supabase/001_inicio.sql` | Tablas y permisos (ya aplicado) |
+| `supabase/*.sql` | Tablas, permisos y código familiar (ya aplicados) |
 | `vendor/` | Librerías: supabase-js 2.121.0 (MIT), tesseract.js 6.0.1 (Apache 2.0), Archivo (OFL) |
 
 ## Cuidado
 - Este repositorio es público. Nunca subas tickets, facturas, RFC ni la clave `secret` o `service_role`.
-- Las cuentas se crean en Supabase, en Authentication > Users > Add user. El registro abierto debe estar apagado.
+- Para crear una cuenta hace falta el código familiar. Se cambia en el SQL Editor de Supabase: `select privado.cambiar_codigo('EL-CODIGO-NUEVO');`
+- El botón "Add user" de Supabase no funciona, porque no pide el código.
 - Los plazos son estimados, salvo cuando el ticket los dice.

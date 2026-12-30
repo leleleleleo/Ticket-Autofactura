@@ -40,10 +40,17 @@ const NAV = { inicio: ['Tickets', '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9
 const DOS = '<small>Lo leí de dos formas distintas. Compáralo con el ticket.</small>';
 
 const vistas = {
-  entrar: () => cab('Ticket Autofactura', 'Entra con la cuenta que te dieron.') + `<div class="body"><form class="body" data-form="entrar">
+  entrar: () => cab('Ticket Autofactura', 'Entra para ver tus tickets.') + `<div class="body"><form class="body" data-form="entrar">
     <label>Correo<input id="correo" type="email" autocomplete="username" required></label>
     <label>Contraseña<input id="clave" type="password" autocomplete="current-password" required></label>
-    <button class="btn">Entrar</button></form><p class="sm">¿Olvidaste tu contraseña? Pídele una nueva a quien administra la app.</p></div>`,
+    <button class="btn">Entrar</button></form><button class="btn b" data-ir="crear">Crear cuenta</button><p class="sm">¿Olvidaste tu contraseña? Pídele una nueva a quien administra la app.</p></div>`,
+
+  crear: () => cab('Crear cuenta', 'Necesitas el código de la familia.', 'entrar') + `<div class="body"><form class="body" data-form="crear">
+    <label>Código familiar<input id="codigo" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60"></label>
+    <label>Correo<input id="correo" type="email" autocomplete="username" required></label>
+    <label>Contraseña<input id="clave" type="password" minlength="10" autocomplete="new-password" required><small>Mínimo 10 caracteres. No uses la de tu correo ni la del SAT.</small></label>
+    <label>Repite la contraseña<input id="clave2" type="password" minlength="10" autocomplete="new-password" required></label>
+    <button class="btn">Crear cuenta</button></form><p class="sm">Revisa bien tu correo: lo usarás para entrar.</p></div>`,
 
   inicio() {
     const p = tickets.filter(t => t.estado === 'pendiente'), u = p.filter(t => t.vence && quedan(t.vence) >= 0 && quedan(t.vence) <= 3).length;
@@ -269,6 +276,17 @@ V.addEventListener('submit', async e => {
     if (f === 'entrar') {
       const { error } = await db.auth.signInWithPassword({ email: $('#correo').value.trim(), password: $('#clave').value });
       if (error) { if (error.status === 400) aviso('El correo o la contraseña no coinciden.'); else throw error; }
+    } else if (f === 'crear') {
+      if ($('#clave').value !== $('#clave2').value) return aviso('Las contraseñas no son iguales.');
+      const { data, error } = await db.auth.signUp({ email: $('#correo').value.trim(), password: $('#clave').value, options: { data: { codigo: $('#codigo').value } } });
+      if (error) {
+        if (/database error/i.test(error.message)) aviso('El código familiar no es correcto.');
+        else if (error.code === 'user_already_exists' || error.code === 'email_exists') aviso('Ese correo ya tiene cuenta. Entra con tu contraseña.');
+        else if (error.code === 'weak_password') aviso('Esa contraseña es muy débil. Prueba con otra más larga.');
+        else if (error.status === 429) aviso('Demasiados intentos. Espera unos minutos.');
+        else if (error.code === 'signup_disabled' || error.code === 'email_address_not_authorized') aviso('El registro aún no está listo. Avísale a quien administra la app.');
+        else throw error;
+      } else if (!data.session) aviso('La cuenta quedó sin activar. Avísale a quien administra la app.');
     } else if (f === 'guardar') await guardarTicket();
     else if (f === 'perfil') {
       const p = { id: yo.id, rfc: $('#rfc').value.toUpperCase().replace(/[^A-ZÑ&0-9]/g, ''), razon_social: $('#razon').value.trim().toUpperCase(), cp: $('#cp').value.trim(), regimen: $('#regimen').value, uso_cfdi: $('#uso').value, correo: $('#correof').value.trim(), actualizado_en: new Date().toISOString() };
@@ -291,8 +309,8 @@ setInterval(() => enlaces = {}, 45 * 60e3); // los enlaces a archivos caducan a 
 // ---------- sesión ----------
 db.auth.onAuthStateChange((_, s) => setTimeout(async () => {
   const u = s?.user || null;
-  if (u?.id === yo?.id && pantalla !== 'entrar') return;
-  if (u?.id === yo?.id && !u) return pintar();
+  if (u?.id === yo?.id && (u || pantalla === 'crear')) return;
+  if (!u && !yo) return pintar();
   yo = u; perfil = null; tickets = []; actual = borrador = null; enlaces = {};
   if (!yo) return ir('entrar');
   try { await cargar(); ir('inicio'); }
