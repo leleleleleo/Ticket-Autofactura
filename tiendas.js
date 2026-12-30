@@ -18,7 +18,7 @@ export const TIENDAS = [
       { k: 'sucursal', et: 'Sucursal', re: /Suc[.,:]?\s*,?\s*((?:[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}[ ]?){1,4})/, ok: /.{3,}/ }],
     vence: finDeMes, oficial: 'El ticket dice que solo se factura hasta el último día del mes.' },
   { id: 'liverpool', nombre: 'Liverpool', re: /liverpool/i, portal: 'https://facturacionclientes.liverpool.com.mx/',
-    campos: [{ k: 'codigo', et: 'Código de facturación', ayuda: 'Son 20 caracteres. Cuidado con O y 0, I y 1', re: /\b(?!TERM)([A-Z0-9]{4,6}(?:[ ]+[A-Z0-9]{4,6}){3})\b/, ok: /^[A-Z0-9]{20}$/, revisar: true }],
+    campos: [{ k: 'codigo', et: 'Código de facturación', ayuda: 'Son 20 caracteres. Cuidado con O y 0, I y 1', zona: /FACTURAC/i, buscar: codigoLiverpool, ok: /^[A-Z0-9]{20}$/, revisar: true }],
     vence: f => mismoAnio(f, 30) },
   { id: 'home-depot', nombre: 'Home Depot', re: /home\s*depot/i, portal: 'https://facturacion.homedepot.com.mx/',
     campos: [{ k: 'ticket', et: 'Número de ticket', ayuda: 'Son 23 dígitos, debajo del código de barras', re: /((?:\d[ ]?){20,26})/, ok: /^\d{23}$/ }],
@@ -37,6 +37,16 @@ export const TIENDAS = [
       { k: 'pagina', et: 'Página para facturar', opcional: true, re: /((?:https?:\/\/|www\.|factura[a-z]*\.)[^\s|]{4,80})/i, ok: /\w\.\w/ }],
     vence: finDeMes },
 ];
+// El código son 4 grupos de 5 después de «CÓDIGO DE FACTURACIÓN». Si no se ve claro, queda vacío.
+function codigoLiverpool(texto) {
+  const i = texto.search(/FACTURACI/i), r = [];
+  for (const l of (i < 0 ? texto : texto.slice(i)).split('\n')) {
+    if (/SECC|VENTA|TERM|DOCTO|TOTAL|CENTRO|FACTURA|KIOS|TIENDAS/i.test(l)) continue;
+    const g = l.split(/\s+/).filter(x => /^[A-Z0-9]{3,}$/.test(x)), u = g.join('');
+    if (g.length >= 3 && g.length <= 5 && u.length >= 19 && u.length <= 21 && g.every(x => x.length >= 4 && x.length <= 6)) r.push(u);
+  }
+  return r;
+}
 export const tienda = id => TIENDAS.find(t => t.id === id) || TIENDAS.at(-1);
 
 const MES = { ene: 1, jan: 1, feb: 2, mar: 3, abr: 4, apr: 4, may: 5, jun: 6, jul: 7, ago: 8, aug: 8, sep: 9, oct: 10, nov: 11, dic: 12, dec: 12 };
@@ -67,28 +77,39 @@ const limpiar = (c, v) => {
   v = v.trim().replace(/[\s.,;:|]+$/, '');
   return c.k === 'codigo' || c.k === 'itu' || (c.k === 'ticket') ? v.replace(/\s+/g, '') : v;
 };
-export function leerCampos(id, texto) {
-  const o = {};
-  for (const c of tienda(id).campos) { const m = texto.match(c.re); o[c.k] = m ? limpiar(c, m[1]) : ''; }
-  return o;
+// Todos los valores que se encontraron para un dato, en orden.
+const valores = (c, textos, cerca = []) => {
+  if (c.buscar) return [...cerca, ...textos].flatMap(c.buscar);
+  return textos.map(x => x.match(c.re)).filter(Boolean).map(m => limpiar(c, m[1])).filter(Boolean);
+};
+// Compara letra por letra los valores del mismo largo y se queda con la más repetida.
+function votar(l) {
+  return [...l[0]].map((_, i) => {
+    const n = {}; l.forEach(x => n[x[i]] = (n[x[i]] || 0) + 1);
+    return Object.entries(n).sort((a, b) => b[1] - a[1])[0][0];
+  }).join('');
 }
-// Junta dos lecturas. dudas: datos en los que no coincidieron.
-export function juntar(id, textos) {
-  const campos = {}, dudas = [], l = textos.map(x => leerCampos(id, x));
+// Junta las lecturas. dudas: datos en los que no coincidieron.
+export function juntar(id, { textos, cerca }) {
+  const campos = {}, dudas = [], letras = {};
   for (const c of tienda(id).campos) {
-    const v = l.map(o => o[c.k]).filter(Boolean), bien = v.filter(x => c.ok.test(x));
-    campos[c.k] = bien[0] || v[0] || '';
+    const v = valores(c, textos, cerca[c.k]), bien = v.filter(x => c.ok.test(x));
+    campos[c.k] = c.buscar ? (bien.length ? votar(bien) : '') : bien[0] || v[0] || '';
     if (new Set(v).size > 1) dudas.push(c.k);
+    if (c.buscar && bien.length) letras[c.k] = [...campos[c.k]].map((x, i) => [i + 1, [...new Set([x, ...bien.map(b => b[i])])]]).filter(([, o]) => o.length > 1);
   }
-  return { campos, dudas };
+  return { campos, dudas, letras };
 }
-export function leerTextos(textos) {
-  const id = (textos.map(x => TIENDAS.find(t => t.re.test(x))).find(Boolean) || tienda('otra')).id;
+const cual = textos => (textos.map(x => TIENDAS.find(t => t.re.test(x))).find(Boolean) || tienda('otra')).id;
+export const zonas = textos => Object.fromEntries(tienda(cual(textos)).campos.filter(c => c.zona).map(c => [c.k, c.zona]));
+const frecuente = l => l.length ? [...l].sort((a, b) => l.filter(x => x === b).length - l.filter(x => x === a).length)[0] : '';
+export function leerTextos(lectura) {
+  const { textos } = lectura, id = cual(textos);
   const totales = textos.map(buscarTotal).filter(Boolean), fechas = textos.map(buscarFecha).filter(Boolean);
-  const r = juntar(id, textos);
+  const r = juntar(id, lectura);
   if (new Set(totales).size > 1) r.dudas.push('total');
   if (new Set(fechas).size > 1) r.dudas.push('fecha');
-  return { tienda: id, fecha: fechas[0] || '', total: totales[0] || 0, ...r };
+  return { tienda: id, fecha: frecuente(fechas), total: frecuente(totales) || 0, ...r };
 }
 export const conDuda = (c, v) => !!v && !c.ok.test(v);
 

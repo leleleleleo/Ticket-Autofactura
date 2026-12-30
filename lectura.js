@@ -16,7 +16,11 @@ function escalar(img, lado) {
 // Encuentra la franja clara más ancha (el papel) y la inclinación de su centro.
 function papel(c) {
   const W = c.width, H = c.height, p = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
-  const claro = (x, y) => { const i = (y * W + x) * 4; return Math.min(p[i], p[i + 1], p[i + 2]) > 130; };
+  const hist = new Float64Array(256); let N = 0, S = 0;
+  for (let i = 0; i < p.length; i += 44) { const v = Math.min(p[i], p[i + 1], p[i + 2]); hist[v]++; N++; S += v; }
+  let corte = 130, mejor = 0, n0 = 0, s0 = 0;
+  for (let v = 0; v < 255; v++) { n0 += hist[v]; s0 += v * hist[v]; if (!n0 || n0 === N) continue; const e = n0 * (N - n0) * (s0 / n0 - (S - s0) / (N - n0)) ** 2; if (e > mejor) { mejor = e; corte = v; } }
+  const claro = (x, y) => { const i = (y * W + x) * 4; return Math.min(p[i], p[i + 1], p[i + 2]) > corte; };
   const col = new Float32Array(W);
   for (let y = 0; y < H; y += 3) for (let x = 0; x < W; x++) if (claro(x, y)) col[x] += 3 / H;
   let a = 0, b = 0, s = -1;
@@ -35,7 +39,7 @@ function papel(c) {
   return { a: x0, b: x1, y0, y1: y1 + 3, angulo: Math.atan(n / d) };
 }
 // Endereza, recorta, agranda y quita sombras.
-function recortar(c, ancho) {
+function recortar(c, ancho, fijo) {
   let z = papel(c);
   if (z && Math.abs(z.angulo) > .008 && Math.abs(z.angulo) < .35) {
     const r = lienzo(c.width, c.height), g = r.getContext('2d', { willReadFrequently: true });
@@ -54,12 +58,19 @@ function recortar(c, ancho) {
     v.sort((m, n) => m - n); luz[j * cx + i] = v[Math.floor(v.length * .85)];
   }
   const L = (i, j) => luz[Math.max(0, Math.min(cy - 1, j)) * cx + Math.max(0, Math.min(cx - 1, i))];
+  const g = new Float32Array(W * H), h2 = new Uint32Array(200);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const u = x / T - .5, v = y / T - .5, i = Math.floor(u), j = Math.floor(v), f = u - i, e = v - j, n = (y * W + x) * 4;
     const fondo = (L(i, j) * (1 - f) + L(i + 1, j) * f) * (1 - e) + (L(i, j + 1) * (1 - f) + L(i + 1, j + 1) * f) * e;
-    const gris = (d[n] * .3 + d[n + 1] * .59 + d[n + 2] * .11) / Math.max(60, fondo);
-    d[n] = d[n + 1] = d[n + 2] = Math.max(0, Math.min(255, (gris - .35) / .6 * 255));
+    const r = (d[n] * .3 + d[n + 1] * .59 + d[n + 2] * .11) / Math.max(20, fondo);
+    g[y * W + x] = r;
+    if (x > W * .3 && x < W * .7) h2[Math.max(0, Math.min(199, Math.round(r * 150)))]++;
   }
+  // Tinta: el 3 % más oscuro del centro. Así una foto borrosa también queda en negro.
+  let tinta = 0, c3 = 0; const tot = h2.reduce((q, v) => q + v, 0) * .03;
+  while (tinta < 120 && (c3 += h2[tinta]) < tot) tinta++;
+  const neg = fijo ? .35 : Math.max(.2, Math.min(.8, tinta / 150)), bla = fijo ? .95 : .97;
+  for (let i = 0; i < g.length; i++) { const v = Math.max(0, Math.min(255, (g[i] - neg) / (bla - neg) * 255)); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; }
   q.putImageData(im, 0, 0);
   return o;
 }
@@ -67,8 +78,8 @@ function recortar(c, ancho) {
 export async function prepararFoto(archivo) {
   const img = await abrir(archivo);
   const grande = escalar(img, 2400);
-  // Dos tamaños: si las dos lecturas no coinciden, el dato se marca para revisar.
-  const paraLeer = [recortar(grande, 1000), recortar(grande, 1500)];
+  // Tres versiones de la foto: si las lecturas no coinciden, el dato se marca para revisar.
+  const paraLeer = [recortar(grande, 1000, true), recortar(grande, 1500, true), recortar(grande, 1200)];
   return { blob: await aJpeg(escalar(img, 1800)), vista: await aJpeg(paraLeer[0]), paraLeer };
 }
 
@@ -83,8 +94,35 @@ function cargarLector() {
     return w;
   })().catch(e => { trabajador = null; throw e; });
 }
-export async function leerFoto(lista, alAvanzar) {
-  const w = await cargarLector(), textos = [];
-  for (const c of lista) { avance = p => alAvanzar((textos.length + p) / lista.length); textos.push((await w.recognize(c)).data.text); }
-  return textos;
+// Acerca los renglones que siguen a un título del ticket y los lee aparte.
+async function acercar(w, c, renglones, titulo, parametros) {
+  const i = renglones.findIndex(l => titulo.test(l.text)); if (i < 0) return [];
+  const { x0, x1, y0, y1 } = renglones[i].bbox, alto = Math.max(12, y1 - y0), cx = (x0 + x1) / 2, r = [];
+  const z = { x: Math.max(0, cx - alto * 13), y: y1 + alto * .3, h: Math.min(alto * 5.5, c.height - y1 - alto * .3) }; z.w = Math.min(c.width - z.x, alto * 26);
+  if (z.h < alto || z.w < alto * 5) return [];
+  const ver = lienzo(700, Math.round(700 * z.h / z.w)); ver.getContext('2d').drawImage(c, z.x, z.y, z.w, z.h, 0, 0, ver.width, ver.height); r.vista = ver.toDataURL('image/jpeg', .85);
+  await w.setParameters(parametros);
+  for (const px of [34, 46, 60]) {
+    const k = px / alto, o = lienzo(Math.round(z.w * k), Math.round(z.h * k)), g = o.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height); g.imageSmoothingQuality = 'high';
+    g.drawImage(c, z.x, z.y, z.w, z.h, 0, 0, o.width, o.height);
+    r.push((await w.recognize(o)).data.text);
+  }
+  await w.setParameters({ tessedit_char_whitelist: '' });
+  return r;
+}
+// zonas(textos): qué datos conviene leer de cerca, por ejemplo { codigo: /FACTURACI/ }
+export async function leerFoto(lista, alAvanzar, zonas = () => ({})) {
+  const w = await cargarLector(), textos = [], hojas = [], cerca = {}, vistas = {};
+  for (const c of lista) {
+    avance = p => alAvanzar(.85 * (textos.length + p) / lista.length);
+    const { data } = await w.recognize(c, {}, { text: true, blocks: true });
+    textos.push(data.text); hojas.push((data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)));
+  }
+  avance = () => {};
+  for (const [k, titulo] of Object.entries(zonas(textos))) {
+    cerca[k] = [];
+    for (let i = 1; i < lista.length; i++) { const r = await acercar(w, lista[i], hojas[i], titulo, { tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ' }); cerca[k].push(...r); vistas[k] = r.vista || vistas[k]; }
+  }
+  return { textos, cerca, vistas };
 }
