@@ -14,7 +14,7 @@ export const TIENDAS = [
   { id: 'office-depot', nombre: 'Office Depot', re: /office\s*depot/i, portal: 'https://facturacion.officedepot.com.mx/',
     campos: [{ k: 'itu', et: 'ITU', ayuda: 'Está en la parte de abajo del ticket', re: /\bITU\b[\s:.#]*([\d ]{8,40})/i, ok: /^\d{8,30}$/ }], vence: finDeMes },
   { id: 'little-caesars', nombre: 'Little Caesars', re: /little\s*c[ae]+s[ae]r|caesars?\W*libellum/i, portal: 'https://littlecaesars.libellum.com.mx/',
-    campos: [{ k: 'ticket', et: 'Número de orden', ayuda: 'Los últimos números vienen en blanco sobre negro: revísalos', re: /Orden\D{0,4}(\d{3,10})/i, ok: /^\d{7}$/, revisar: true },
+    campos: [{ k: 'ticket', et: 'Número de orden', ayuda: 'El primer número del recuadro negro sale cortado: fíjate si es 5 o 6', pares: '56', zona: { titulo: /Orden/i, desde: -1.9, alto: 2.8, ancho: 17, negativo: true, letras: 'Orden0123456789 ' }, buscar: x => [...x.matchAll(/(?:Orden|rden|den)\D{0,3}((?:\d ?){6,8})/gi)].map(m => m[1].replace(/ /g, '')), ok: /^\d{7}$/, revisar: true },
       { k: 'sucursal', et: 'Sucursal', re: /Suc[.,:]?\s*,?\s*((?:[A-ZÁÉÍÓÚÑ][a-záéíóúñ]{2,}[ ]?){1,4})/, ok: /.{3,}/ }],
     vence: finDeMes, oficial: 'El ticket dice que solo se factura hasta el último día del mes.' },
   { id: 'liverpool', nombre: 'Liverpool', re: /liverpool/i, portal: 'https://facturacionclientes.liverpool.com.mx/',
@@ -130,7 +130,7 @@ export function juntar(id, { textos, cerca, barras = [] }) {
     const v = valores(c, c.buscar ? textos : [...textos, ...Object.values(cerca).flat()], cerca[c.k]), bien = mismoLargo(v.filter(x => c.ok.test(x)));
     campos[c.k] = c.buscar ? (bien.length ? votar(bien) : '') : bien[0] || v[0] || '';
     if (new Set(v).size > 1) dudas.push(c.k);
-    if (c.buscar && bien.length) letras[c.k] = [...campos[c.k]].map((x, i) => [i + 1, [...new Set([x, ...bien.map(b => b[i]), ...(/[O0]/.test(x) ? ['O', '0'] : [])])]]).filter(([, o]) => o.length > 1);
+    if (c.buscar && bien.length) letras[c.k] = [...campos[c.k]].map((x, i) => [i + 1, [...new Set([x, ...bien.map(b => b[i]), ...(/[O0]/.test(x) && !c.pares ? ['O', '0'] : []), ...(c.pares?.includes(x) ? c.pares : [])])]]).filter(([, o]) => o.length > 1);
   }
   return { campos, dudas, letras, seguros };
 }

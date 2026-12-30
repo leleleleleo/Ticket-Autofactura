@@ -1,0 +1,11 @@
+# Copia este archivo con el nombre ajustes.txt y llénalo.
+# ajustes.txt NO se sube a GitHub. No le pases esta clave a nadie, ni a Claude:
+# abre los datos de toda la familia.
+
+CLAVE_SECRETA=PEGA_AQUI_LA_CLAVE_sb_secret
+
+# Dónde guardar las copias. Vacío = Documentos\Facturas
+CARPETA=
+
+# Borrar de la nube la foto a los 30 días y la factura al año, solo si ya están copiadas.
+LIMPIAR_NUBE=no

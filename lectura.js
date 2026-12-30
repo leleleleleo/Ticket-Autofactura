@@ -123,6 +123,31 @@ function cargarLector() {
     return w;
   })().catch(e => { trabajador = null; throw e; });
 }
+// Voltea los recuadros negros con números blancos, para leerlos como el resto.
+function voltearNegro(c) {
+  const g = c.getContext('2d'), im = g.getImageData(0, 0, c.width, c.height), d = im.data, W = c.width, H = c.height;
+  // Cuadritos con mucha tinta que se tocan entre sí. El texto normal no llega a esa densidad.
+  const t = Math.max(3, Math.round(H * .045)), cx = Math.ceil(W / t), cy = Math.ceil(H / t), lleno = new Uint8Array(cx * cy);
+  for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) {
+    let n = 0, m = 0;
+    for (let y = Math.max(0, (j - 1) * t); y < Math.min(H, (j + 2) * t); y += 2) for (let x = Math.max(0, (i - 1) * t); x < Math.min(W, (i + 2) * t); x += 2) { m++; if (d[(y * W + x) * 4] < 110) n++; }
+    lleno[j * cx + i] = n / m > .5 ? 1 : 0;
+  }
+  for (let s = 0; s < lleno.length; s++) if (lleno[s] === 1) {
+    const cola = [s]; lleno[s] = 2; let a = cx, b = 0, e = cy, f = 0;
+    while (cola.length) { const p = cola.pop(), i = p % cx, j = (p - i) / cx; a = Math.min(a, i); b = Math.max(b, i); e = Math.min(e, j); f = Math.max(f, j);
+      for (const [q, r] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) if (q >= 0 && r >= 0 && q < cx && r < cy && lleno[r * cx + q] === 1) { lleno[r * cx + q] = 2; cola.push(r * cx + q); } }
+    const w = (b - a + 1) * t, h = (f - e + 1) * t;
+    if (a < 1 || e < 1 || b > cx - 2 || f > cy - 2 || h > H * .6 || h < H * .08 || w < h * .8) continue; // sombras y orillas
+    // Ajusta el recuadro a la tinta: renglones y columnas mayormente negros en su orilla
+    let x0 = a * t - t, x1 = (b + 1) * t + t, y0 = e * t - t, y1 = (f + 1) * t + t;
+    const col = x => { let n = 0; for (let y = e * t; y < (f + 1) * t; y++) n += d[(y * W + x) * 4] < 110; return n / h; }, fil = y => { let n = 0; for (let x = a * t; x < (b + 1) * t; x++) n += d[(y * W + x) * 4] < 110; return n / w; };
+    x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W - 1, x1); y1 = Math.min(H - 1, y1);
+    while (x0 < x1 && col(x0) < .5) x0++; while (x1 > x0 && col(x1) < .5) x1--; while (y0 < y1 && fil(y0) < .5) y0++; while (y1 > y0 && fil(y1) < .5) y1--;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const n = (y * W + x) * 4; d[n] = d[n + 1] = d[n + 2] = 255 - d[n]; }
+  }
+  g.putImageData(im, 0, 0);
+}
 // Acerca una zona del ticket, a partir del renglón que cumple z.titulo, y la lee aparte.
 // desde y alto se miden en renglones; ancho 0 usa todo el ancho.
 async function acercar(w, c, renglones, z) {
@@ -136,6 +161,7 @@ async function acercar(w, c, renglones, z) {
     const k = px / alto, o = lienzo(Math.round(W * k), Math.round(H * k)), g = o.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height); g.imageSmoothingQuality = 'high';
     g.drawImage(c, x, y, W, H, 0, 0, o.width, o.height);
+    if (z.negativo) voltearNegro(o);
     r.push((await w.recognize(o)).data.text);
   }
   await w.setParameters({ tessedit_char_whitelist: '' });

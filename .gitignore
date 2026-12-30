@@ -1,3 +1,6 @@
 node_modules/
 .env*
 *.log
+pc/ajustes.txt
+__pycache__/
+registro.json
